@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fleet Watch</title>
+<meta name="claude:search" content="A demo truck tracking dashboard for a logistics company. Drivers sign in, trucks move on a map, and leaving without sign-in raises an alert with vehicle and driver details and a simulated in-cab camera. Also a fleet management or GPS tracking system.">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#eef1f3;--card:#fff;--ink:#14232e;--mute:#566975;--line:#cbd4da;--go:#14704f;--bad:#c22f1d;--plate:#f5c518;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101a21;--card:#19262f;--ink:#e8eef2;--mute:#9db0bc;--line:#31434f;--go:#55c99c;--bad:#ff8473;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101a21;--card:#19262f;--ink:#e8eef2;--mute:#9db0bc;--line:#31434f;--go:#55c99c;--bad:#ff8473;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:16px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+h1,h2{margin:0;font-size:18px}h1{font-size:28px}.wide{grid-column:1/-1}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+button{font:inherit;padding:7px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
+.truck{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.truck b{flex:1;min-width:130px}
+.plate{background:var(--plate);color:#14232e;font-weight:700;padding:1px 8px;border-radius:4px}
+.bad{color:var(--bad);font-weight:700}.ok{color:var(--go);font-weight:700}
+svg{width:100%;height:auto}text{fill:var(--ink);font-size:12px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:10px 0}dt{color:var(--mute)}dd{margin:0}
+canvas{width:100%;border-radius:6px;background:#000}
+ul{padding-left:18px;margin:8px 0}
+[data-role=driver] .staff{display:none}
+[data-role=dispatcher] #sc,[data-role=driver] :is(#sc,#ss,#sl,#alert){display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div class="wide"><h1>Fleet Watch</h1><a href="/">Back to live map and sign out</a><br>Demo with sample data. Press “Drive off” on a truck without signing in to raise an alert.<br><label>Viewing as <select onchange="document.body.dataset.role=this.value"><option value="manager">Manager</option><option value="dispatcher">Dispatcher</option><option value="driver">Driver</option></select></label></div>
+<section class="wide" id="alert" hidden role="alert" style="border:3px solid var(--bad)"></section>
+<section class="wide"><h2>Trucks at the depot</h2><div id="list"></div></section>
+<section><h2>Live GPS map</h2><svg id="map" viewBox="0 0 400 300" role="img" aria-label="Truck routes and positions"></svg></section>
+<section id="sc"><h2>In-cab camera</h2><div id="who"></div><canvas id="cam" width="400" height="250"></canvas></section>
+<section class="wide"><h2>Route check (sample reports)</h2><div id="route"></div></section>
+<section id="ss" class="wide" style="overflow-x:auto"><h2>Shift record</h2><table id="shifts" style="width:100%;text-align:left"></table></section>
+<section><h2>Safety</h2><div id="safe"></div></section>
+<section><h2>Proof of delivery</h2><p id="pod"></p><input id="rec" placeholder="Receiver’s full name" aria-label="Receiver’s full name"> <select id="cond" aria-label="Condition of goods"><option>All goods received in good condition</option><option>Some goods damaged</option><option>Some goods missing</option></select> <button data-a="pod">Confirm delivery</button></section>
+<section class="wide"><h2>Driving, cargo, fuel and documents</h2><div id="health"></div></section>
+<section class="wide staff" id="form"><h2>Add a truck and drivers</h2><p><input name="no" placeholder="Truck number"> <input name="plate" placeholder="Number plate"> <input name="brand" placeholder="Brand"> <input name="co" placeholder="Truck company"> <input name="driver" placeholder="Driver name"> <input name="relief" placeholder="Next shift driver"> <input name="goods" placeholder="Goods"> <input name="from" placeholder="Delivering from"> <input name="to" placeholder="Delivering to"> <input name="dest" placeholder="Destination town"></p><button data-a="add">Add truck</button> <button data-a="crew">Update drivers on selected truck</button> <button data-a="reset">Reset all records</button> <p id="msg" role="status"></p></section>
+<section><h2>Pre-trip inspection</h2><p><label><input type="checkbox" class="chk"> Tyres</label> <label><input type="checkbox" class="chk"> Brakes</label> <label><input type="checkbox" class="chk"> Lights</label></p><button data-a="check">Save inspection</button><p id="insp" role="status"></p></section>
+<section><h2>Messages</h2><div id="chat"></div><input id="say" placeholder="Message" aria-label="Message"> <button data-a="send">Send</button></section>
+<section class="wide staff"><h2>Reports</h2><input id="find" placeholder="Truck ID or word, e.g. fuel" aria-label="Filter report"> <button data-a="report">Show report</button><p id="sum"></p><textarea id="csv" rows="6" style="width:100%" readonly aria-label="Report as CSV, select and copy"></textarea></section>
+<section><h2>Selected truck</h2><dl id="info"></dl></section>
+<section id="sl"><h2>Event log</h2><ul id="log"></ul></section>
+</main>
+<script>
+const post=(v,keepalive)=>fetch('/api/dash',{method:'POST',keepalive,headers:{'Content-Type':'application/json'},body:JSON.stringify({v})}).then(r=>{if(!r.ok)document.getElementById('msg').textContent='Not saved. Sign in again.'});
+const store={getItem:()=>window.SAVED,setItem:(k,v)=>post(v),removeItem:()=>post(null,true)};
+const depot={n:"Polokwane depot",x:200,y:150};
+const T=[
+{id:"TRK-001",no:"14",plate:"DEMO 001 L",brand:"Scania R460",co:"Limpopo Freight (sample)",driver:"Thabo Mokoena",dest:"Louis Trichardt",x:255,y:40},
+{id:"TRK-002",no:"22",plate:"DEMO 002 L",brand:"Volvo FH 440",co:"Northern Haul (sample)",driver:"Lerato Ndlovu",dest:"Pretoria",x:110,y:265},
+{id:"TRK-003",no:"31",plate:"DEMO 003 L",brand:"Mercedes-Benz Actros",co:"Limpopo Freight (sample)",driver:"Peter van Wyk",dest:"Tzaneen",x:360,y:125}
+].map(t=>({...t,signed:false,moving:false,p:0,alarm:false}));
+const X=[
+{relief:"Sipho Baloyi",goods:"Fresh produce (refrigerated)",from:"Sample Farms Co-op",to:"Sample Fresh Market",haz:"Accident ahead, one lane closed",delay:"40 min",act:"Take the alternative route"},
+{relief:"Anna Sithole",goods:"Cement, 30 tonnes",from:"Sample Cement Works",to:"Sample Build Supplies",haz:"Severe thunderstorm and poor visibility",delay:"60 min",act:"Delay, or take the alternative route"},
+{relief:"David Maluleke",goods:"Packaged groceries",from:"Sample Wholesalers",to:"Sample Retail Store",haz:"Heavy traffic at roadworks",delay:"25 min",act:"Take the alternative route"}];
+T.forEach((t,i)=>Object.assign(t,X[i],{clear:i===2}));
+const shifts=[],now=()=>new Date().toLocaleString();
+const clockIn=t=>{t.signed=true;shifts.push({id:t.id,d:t.driver,in:now(),out:""});log(t.driver+" clocked in on "+t.id)};
+const clockOut=t=>{t.checked=false;const h=shifts.find(h=>h.id===t.id&&!h.out);if(h)h.out=now();t.signed=false;log(t.driver+" clocked out of "+t.id)};
+let sel=0;
+const $=i=>document.getElementById(i);
+const pos=t=>{const k=t.alt?2*t.p*(1-t.p):0;return {x:depot.x+(t.x-depot.x)*t.p+45*k+(t.off?35:0),y:depot.y+(t.y-depot.y)*t.p+30*k}};
+const gps=t=>{const p=pos(t.lost?{...t,p:t.last}:t);return (-23.9-(p.y-150)*.0075).toFixed(4)+", "+(29.45+(p.x-200)*.0075).toFixed(4)};
+const status=t=>t.alarm?"Unauthorised trip":t.p>=1?"Arrived":t.moving?"On the road":t.signed?"Signed in":"Parked, not signed in";
+function log(m){const l=document.createElement("li");l.textContent=new Date().toLocaleTimeString()+" "+m;$("log").prepend(l)}
+function list(){
+$("list").innerHTML=T.map((t,i)=>`<div class="truck"><b>${t.id} <span class="plate">${t.plate}</span><br><span class="${t.alarm?"bad":t.signed?"ok":""}">${status(t)}</span></b>
+<button data-a="view" data-i="${i}">View</button>
+<button data-a="sign" data-i="${i}" ${t.signed||t.moving||t.p?"disabled":""}>Clock in</button>
+<button data-a="swap" data-i="${i}" ${t.signed?"":"disabled"}>Change shift</button>
+<button data-a="out" data-i="${i}" ${t.signed&&!t.moving?"":"disabled"}>Clock out</button>
+<button data-a="go" data-i="${i}" ${t.moving||t.p?"disabled":""}>Drive off</button></div>`).join("")}
+function details(){
+const t=T[sel];
+const rows=[["Truck ID",t.id],["Truck number",t.no],["Number plate",t.plate],["Brand",t.brand],["Truck company",t.co],["Goods",t.goods],["Delivering from",t.from],["Delivering to",t.to+", "+t.dest],["Next shift driver",t.relief],["Expected arrival",eta(t)],[t.signed?"Driver":"Assigned driver",t.signed?t.driver:t.driver+" (not verified)"],["Where it is",gps(t)],["Going to",t.alarm?"Unapproved trip towards "+t.dest:t.dest+(t.alt?" (alternative route)":"")],["Status",status(t)]];
+$("info").innerHTML=rows.map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join("");
+$("route").innerHTML=T.map((t,i)=>`<div class="truck"><b>${t.id} to ${t.dest}<br><span class="${t.clear||t.alt?"ok":"bad"}">${t.clear?"☀️ Good weather and clear road. Safe to continue.":t.alt?"Rerouted to avoid: "+t.haz:t.haz+". Delay about "+t.delay+". "+t.act+"."}</span></b><button data-a="wx" data-i="${i}">${t.clear?"Simulate a problem":"Set good conditions"}</button><button data-a="alt" data-i="${i}" ${t.clear||t.alt||t.p>=1?"disabled":""}>Use alternative route</button></div>`).join("");
+$("shifts").innerHTML="<tr><th>Truck<th>Driver<th>Clock in<th>Clock out</tr>"+(shifts.map(h=>`<tr><td>${h.id}<td>${h.d}<td>${h.in}<td>${h.out||"On shift"}</tr>`).join("")||'<tr><td colspan="4">No shifts yet. Clock in a driver to start one.</tr>');
+const s=T[sel],road=s.moving||s.stopped;
+$("safe").innerHTML=`<p>${s.id}: <span class="${s.inc?"bad":"ok"}">${s.inc||"No safety alerts"}</span></p><button data-a="panic" data-i="${sel}" style="display:block;width:100%;padding:18px;margin-bottom:8px;font-size:22px;font-weight:700;color:#fff;background:${s.panic==="help"?"#14704f":s.panic==="fault"?"#1d5fbf":"#c22f1d"}">${s.panic==="help"?"Help is on the way":s.panic==="fault"?"Fault, no emergency":s.panic?"Alert sent. Waiting for response":"PANIC"}</button>${s.panic==="sent"?`<p class="staff"><button data-a="help" data-i="${sel}">Respond and send help</button> <button data-a="fault" data-i="${sel}">Mark as fault</button></p>`:""}`+[["lost","Cut GPS signal",road],["stop","Make unplanned stop",s.moving],["off","Leave approved route",road],["fix","Resolve alert",s.inc]].map(b=>`<button data-a="${b[0]}" data-i="${sel}" ${b[2]?"":"disabled"}>${b[1]}</button> `).join("");
+$("pod").textContent=s.id+": "+(s.pod||(s.p>=1?"Arrived. Waiting for the receiver to confirm.":"Available when the truck arrives."));
+const days=d=>Math.ceil((new Date(d)-Date.now())/864e5);
+const docs=[["2027-01-08","2027-06-30","2027-03-15","2028-02-01"],["2027-04-20","2027-01-12","2027-08-01","2027-11-10"],["2027-05-05","2027-09-30","2026-12-15","2027-01-05"]];
+$("health").innerHTML=`<p>${s.id}, fuel ${s.fuel??80}%</p>`+[["speed","Speeding"],["brake","Harsh braking"],["tired","Sleepy driver"],["door","Open cargo door"],["fuel","Sudden fuel drop"]].map(b=>`<button data-a="${b[0]}" data-i="${sel}" ${road||b[0]==="door"||b[0]==="fuel"?"":"disabled"}>${b[1]}</button> `).join("")+"<ul>"+["Service","Vehicle licence","Roadworthy certificate","Driver PrDP"].map((n,k)=>{const d=docs[sel]?.[k];if(!d)return `<li>${n}: not recorded`;const left=days(d);return `<li>${n}: ${d} <span class="${left>30?"ok":"bad"}">${left<0?"Overdue":left<=30?"Due in "+left+" days":"Up to date"}</span>`}).join("")+"</ul>";
+$("insp").textContent=s.id+": "+(s.checked?"Inspection passed":"Inspection needed before an approved trip");
+$("chat").innerHTML="<p>"+s.id+"</p>"+(s.msgs||[]).slice(-5).map(m=>"<div>"+m+"</div>").join("");
+$("who").textContent=t.id+", cab camera (simulated)";
+const a=T.filter(t=>t.alarm);$("alert").hidden=!a.length&&!T.some(t=>t.inc);
+$("alert").innerHTML=a.map(t=>`<p><span class="bad">${t.id} left without sign-in.</span> ${t.brand}, truck ${t.no}, <span class="plate">${t.plate}</span>, ${t.co}. Assigned driver: ${t.driver} (not verified). Position ${gps(t)}, heading towards ${t.dest}. <button data-a="ack" data-i="${T.indexOf(t)}">Mark as dealt with</button></p>`).join("")+T.filter(t=>t.inc).map(t=>`<p><span class="bad">${t.id}: ${t.inc}.</span> <span class="plate">${t.plate}</span>, driver ${t.signed?t.driver:"not verified"}, position ${gps(t)}.</p>`).join("")}
+function map(){
+$("map").innerHTML=T.map(t=>{const p=pos(t.lost?{...t,p:t.last}:t),c=t.alarm||t.inc?"var(--bad)":"var(--go)";const mx=(200+t.x)/2,my=(150+t.y)/2;return `${t.alt?`<path d="M200 150 Q${mx+45} ${my+30} ${t.x} ${t.y}" fill="none" stroke="var(--go)" stroke-width="3" stroke-dasharray="6"/>`:""}<text x="${mx-5}" y="${my+5}" style="fill:var(--bad);font-size:20px;font-weight:700">${t.clear?"☀️":"⚠"}</text><line x1="200" y1="150" x2="${t.x}" y2="${t.y}" stroke="var(--line)" stroke-width="5"/><text x="${t.x-40}" y="${t.y+(t.y<150?-10:20)}">${t.dest}</text><circle cx="${p.x}" cy="${p.y}" r="8" fill="${c}"/><text x="${p.x+10}" y="${p.y-4}">${t.id}</text>`}).join("")+`<rect x="194" y="144" width="12" height="12" fill="var(--ink)"/><text x="150" y="175">${depot.n}</text>`}
+function cam(){
+const c=$("cam").getContext("2d"),t=T[sel],s=t.moving?Math.sin(Date.now()/150)*3:0;
+c.fillStyle="#22333d";c.fillRect(0,0,400,250);
+c.fillStyle="#6f8c9c";c.fillRect(30+s,25,340,100);
+if(t.moving){c.fillStyle="#a9b9c2";c.beginPath();c.arc(200+s,185,75,Math.PI,0);c.fill();c.beginPath();c.arc(200+s,90,34,0,7);c.fill()}
+c.strokeStyle="#0d151a";c.lineWidth=14;c.beginPath();c.arc(200+s,245,80,0,7);c.stroke();
+c.fillStyle="#fff";c.font="14px sans-serif";c.fillText(new Date().toLocaleString(),10,18);c.fillText(t.moving||t.stopped?"REC  person in driver seat":"Cab empty",10,240);if(t.lost){c.fillStyle="#000";c.fillRect(0,0,400,250);c.fillStyle="#fff";c.fillText("No signal from truck",135,125)}}
+function save(){try{store.setItem("fleetwatch",JSON.stringify({T,shifts,log:$("log").innerHTML}))}catch(e){$("msg").textContent="This browser could not save your records."}}
+function manage(b){
+const a=b.dataset.a,v={};
+if(a==="reset"){if(!b.dataset.sure){b.dataset.sure=1;b.textContent="Click again to delete everything";return}try{store.removeItem("fleetwatch")}catch(e){}location.reload();return}
+document.querySelectorAll("#form input").forEach(f=>v[f.name]=f.value.replace(/[<>&"]/g,"").trim());
+if(a==="crew"){const t=T[sel];if(t.signed){$("msg").textContent="Clock out the current driver first.";return}if(!v.driver&&!v.relief){$("msg").textContent="Enter a driver name.";return}t.driver=v.driver||t.driver;t.relief=v.relief||t.relief;$("msg").textContent="Drivers updated on "+t.id}
+else{if(Object.values(v).some(x=>!x)){$("msg").textContent="Fill in every box to add a truck.";return}
+const n=T.length,spot=[[70,60],[330,240],[60,170],[200,40],[340,60]][n%5];
+T.push({...v,id:"TRK-"+String(n+1).padStart(3,"0"),x:spot[0],y:spot[1],signed:false,moving:false,p:0,alarm:false,clear:true,haz:"Road problem reported",delay:"30 min",act:"Take the alternative route"});sel=n;$("msg").textContent="Truck added."}
+document.querySelectorAll("#form input").forEach(f=>f.value="");all()}
+const eta=t=>{if(t.p>=1)return "Arrived";if(!t.moving)return "Not on the road";const late=t.clear||t.alt?0:parseInt(t.delay),m=Math.round((1-t.p)*120)+late;return new Date(Date.now()+m*6e4).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+(late?", running "+late+" minutes late":", on time")};
+function extras(b){const a=b.dataset.a,t=T[sel];
+if(a==="check"){const c=[...document.querySelectorAll(".chk")];t.checked=c.every(x=>x.checked);log(t.id+(t.checked?" passed pre-trip inspection":" failed pre-trip inspection"));c.forEach(x=>x.checked=false)}
+if(a==="send"){const m=$("say").value.replace(/[<>&]/g,"").trim();if(!m)return;(t.msgs??=[]).push((document.body.dataset.role||"manager")+": "+m);log(t.id+" message sent");$("say").value=""}
+if(a==="report"){const q=$("find").value.toLowerCase(),r=[...$("log").children].map(l=>l.textContent).filter(x=>x.toLowerCase().includes(q));$("sum").textContent=r.length+" events, "+r.filter(x=>x.includes("ALERT")).length+" alerts, "+r.filter(x=>x.includes("delivery confirmed")).length+" deliveries";$("csv").value="Event\n"+r.map(x=>'"'+x.replaceAll('"','""')+'"').join("\n")}
+all()}
+function all(){list();details();map();save()}
+document.addEventListener("click",e=>{
+const b=e.target.closest("button[data-a]");if(!b)return;
+if(["check","send","report"].includes(b.dataset.a)){extras(b);return}
+if(["add","crew","reset"].includes(b.dataset.a)){manage(b);return}
+const i=b.dataset.i===undefined?sel:+b.dataset.i,t=T[i],a=b.dataset.a;sel=i;
+const raise=m=>{t.inc=m;log(t.id+" ALERT: "+m)};
+if(a==="speed")raise("Speeding, 104 km/h (sample reading)");
+if(a==="brake")raise("Harsh braking");
+if(a==="tired")raise("Camera detected signs of a sleepy driver");
+if(a==="door")raise("Cargo door opened at "+now());
+if(a==="fuel"){t.fuel=Math.max(0,(t.fuel??80)-25);raise("Sudden fuel drop, possible theft")}
+if(a==="panic"){t.panic="sent";t.up=false;t.at=Date.now();raise("Panic button pressed")}
+if(a==="help"){t.panic="help";t.inc="Panic alert answered, help is on the way";log(t.id+": help sent after "+Math.round((Date.now()-t.at)/1000)+" seconds")}
+if(a==="fault"){t.panic="fault";t.inc="";log(t.id+": panic alert marked as a fault")}
+if(a==="fix")t.panic="";
+if(a==="lost"){t.lost=true;t.last=t.p;raise("GPS signal lost or tampered with. Showing last known position")}
+if(a==="stop"){t.moving=false;t.stopped=true;raise("Unplanned stop")}
+if(a==="off"){t.off=true;raise("Truck left the approved route")}
+if(a==="fix"){if(t.stopped&&t.p<1)t.moving=true;t.inc="";t.lost=t.off=t.stopped=false;log(t.id+" safety alert resolved")}
+if(a==="pod"){const n=$("rec").value.trim();if(t.p<1)log(t.id+" has not arrived yet");else if(!n)log("Enter the receiver’s name to confirm delivery");else{t.pod="Received by "+n+", "+now()+". "+$("cond").value+".";log(t.id+" delivery confirmed");$("rec").value=""}}
+if(a==="sign")clockIn(t);
+if(a==="out")clockOut(t);
+if(a==="swap"){clockOut(t);[t.driver,t.relief]=[t.relief,t.driver];clockIn(t)}
+if(a==="wx"){t.clear=!t.clear;log(t.id+(t.clear?": good weather, road clear":" warning: "+t.haz))}
+if(a==="alt"){t.alt=true;log(t.id+" rerouted: "+t.haz)}
+if(a==="go"){if(t.signed&&!t.checked){log(t.id+": complete the pre-trip inspection first");all();return}t.moving=true;t.alarm=!t.signed;log(t.id+(t.alarm?" ALERT: left without sign-in":" started an approved trip"))}
+if(a==="ack"){t.alarm=false;log(t.id+" alert marked as dealt with")}
+all()});
+setInterval(()=>{T.forEach(t=>{if(t.panic==="sent"&&!t.up&&Date.now()-t.at>6e4){t.up=true;t.inc="Panic not answered in 1 minute, escalated to supervisor";log(t.id+" ALERT: "+t.inc);all()}});let m=false;T.forEach(t=>{if(t.moving){m=true;t.p=Math.min(1,t.p+.006);if(t.p>=1){t.moving=false;log(t.id+" reached "+t.dest)}}});if(m){save();details();map();if(T.some(t=>t.p===1&&!t.done&&(t.done=true)))list()}cam()},500);
+try{const S=JSON.parse(store.getItem("fleetwatch"));if(S){T.splice(0,T.length,...S.T);shifts.push(...S.shifts);$("log").innerHTML=S.log}}catch(e){}
+all();cam();
+</script>
+</body>
+</html>

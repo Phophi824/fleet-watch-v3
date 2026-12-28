@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fleet Watch</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>body{font:16px system-ui;max-width:900px;margin:auto;padding:12px}button,input{font:inherit;padding:8px;margin:3px}#map{height:360px}img,video{max-width:320px;width:100%}.red{background:#c22f1d;color:#fff;font-size:24px;width:100%;padding:18px}</style>
+<h1>Fleet Watch</h1><p id="msg" role="status"></p><button id="signout" hidden>Sign out</button>
+<form id="login"><input id="name" placeholder="Name" required><input id="pw" type="password" placeholder="Password" required><button>Sign in</button><p>No account? Type a new name and password, then <button type="button" id="create">Create account</button></p></form>
+<div id="driver" hidden><p id="info"></p><button id="in">Sign in for shift (clock in)</button><button id="out">Sign out of shift (clock out)</button><button id="share">Start GPS and camera</button><button id="panic" class="red">PANIC</button><video id="vid" autoplay muted playsinline></video></div>
+<div id="control" hidden><div id="pending"></div><p><a href="/dashboard">Open the full dashboard (all features)</a></p><div id="alerts"></div><div id="map"></div><div id="trucks"></div><h2>Events</h2><div id="events"></div></div>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+async function api(p,b){const r=await fetch('/api/'+p,b&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const say=e=>$('msg').textContent=e.message||e;
+let map,marks={},sharing;
+async function refresh(){
+  const s=await api('state');$('login').hidden=true;$('signout').hidden=false;
+  if(s.me.role==='driver'){$('driver').hidden=false;const t=s.trucks[0];$('info').textContent=`${t.id} ${t.plate}: ${t.driver?'clocked in':'not clocked in'}. ${t.goods}, ${t.origin} to ${t.destination}`;return}
+  $('control').hidden=false;
+  map??=(()=>{const m=L.map('map').setView([-23.6,29.7],9);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(m);return m})();
+  if(!map.moved&&s.trucks[0]){map.setView([s.trucks[0].lat,s.trucks[0].lng],13);map.moved=true}
+  for(const t of s.trucks){marks[t.id]??=L.marker([t.lat,t.lng]).addTo(map).bindTooltip(esc(t.id),{permanent:true});marks[t.id].setLatLng([t.lat,t.lng])}
+  $('pending').innerHTML=s.pending.map(u=>`<p>New driver: <b>${esc(u.name)}</b> <button data-name="${esc(u.name)}">Approve</button></p>`).join('');
+  $('alerts').innerHTML=s.alerts.map(a=>`<p><b style="color:#c22f1d">${esc(a.truck)}: ${esc(a.type)}</b> <button data-id="${a.id}">Send help</button><button data-id="${a.id}" data-fault="1">Mark as fault</button></p>`).join('');
+  $('trucks').innerHTML=s.trucks.map(t=>`<h2>${esc(t.id)} ${esc(t.plate)}</h2><p>${esc(t.brand)}, ${esc(t.company)}. Driver: ${esc(t.driver||'not signed in')}. ${esc(t.goods)}, ${esc(t.origin)} to ${esc(t.destination)}.</p><p>Location: ${Number(t.lat).toFixed(5)}, ${Number(t.lng).toFixed(5)} <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${Number(t.lat)},${Number(t.lng)}">Open in Google Maps</a></p>${t.photo?`<img alt="Latest cab photo" src="${esc(t.photo)}">`:''}`).join('');
+  $('events').innerHTML=s.events.map(e=>`<div>${esc(e.at)} UTC, ${esc(e.truck)}, ${esc(e.who)}: ${esc(e.what)}</div>`).join('');
+}
+$('login').onsubmit=e=>{e.preventDefault();api('login',{name:$('name').value,password:$('pw').value}).then(refresh).catch(say)};
+$('signout').onclick=()=>api('logout',{}).then(()=>location.reload()).catch(say);
+$('create').onclick=()=>api('register',{name:$('name').value,password:$('pw').value}).then(()=>say('Account created. Ask the control room to approve it, then sign in.')).catch(say);
+$('pending').onclick=e=>{const name=e.target.dataset.name;if(name)api('approve',{name}).then(refresh).catch(say)};
+$('in').onclick=()=>api('clock',{on:true}).then(refresh).catch(say);
+$('out').onclick=()=>api('clock',{on:false}).then(refresh).catch(say);
+$('panic').onclick=()=>api('panic',{}).then(()=>say('Alert sent to the control room')).catch(say);
+$('share').onclick=async()=>{if(sharing)return;sharing=true;
+  navigator.geolocation.watchPosition(p=>api('gps',{lat:p.coords.latitude,lng:p.coords.longitude}).then(()=>say(`Location sent: ${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)} (accurate to about ${Math.round(p.coords.accuracy)} m)`)).catch(say),e=>say('Location not available: '+e.message),{enableHighAccuracy:true});
+  try{$('vid').srcObject=await navigator.mediaDevices.getUserMedia({video:true});
+    setInterval(()=>{const v=$('vid'),c=document.createElement('canvas');if(!v.videoWidth)return;c.width=320;c.height=320*v.videoHeight/v.videoWidth;c.getContext('2d').drawImage(v,0,0,c.width,c.height);api('photo',{photo:c.toDataURL('image/jpeg',.6)}).catch(say)},10000)}catch(e){say(e)}};
+$('alerts').onclick=e=>{const d=e.target.dataset;if(d.id)api('respond',{id:d.id,fault:!!d.fault}).then(refresh).catch(say)};
+setInterval(()=>{if($('login').hidden)refresh().catch(say)},4000);refresh().catch(()=>{});
+</script>
