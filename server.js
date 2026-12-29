@@ -15,6 +15,32 @@ if(!one('SELECT 1 FROM users')){
     console.log(`Created ${role} login: ${name} / ${pw}  (shown once, save it)`);
   }
 }
+// Destination of the sample truck (Louis Trichardt)
+const DEST=[-23.044,29.903],cache=new Map();
+const get=async u=>{const r=await fetch(u,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error(r.status);return r.json()};
+const sky=c=>c>=95?'Thunderstorm':c>=80?'Rain showers':c>=71&&c<=77?'Snow':c>=51?'Rain':c>=45?'Fog':c>=1?'Cloudy':'Clear';
+const KIND={1:'Accident',2:'Fog',3:'Dangerous conditions',4:'Rain',5:'Ice',6:'Traffic jam',7:'Lane closed',8:'Road closed',9:'Road works',10:'Strong wind',11:'Flooding',14:'Broken-down vehicle'};
+async function conditions(t){
+  const key=`${t.lat.toFixed(2)},${t.lng.toFixed(2)}`,hit=cache.get(key);
+  if(hit&&Date.now()-hit.at<3e5)return hit.data;
+  const data={route:null,weather:null,traffic:null};
+  try{const r=(await get(`https://router.project-osrm.org/route/v1/driving/${t.lng},${t.lat};${DEST[1]},${DEST[0]}?overview=full&geometries=geojson`)).routes[0];
+    data.route={km:Math.round(r.distance/1000),mins:Math.round(r.duration/60),line:r.geometry.coordinates.map(([x,y])=>[y,x])}}catch{}
+  const line=data.route?.line||[[t.lat,t.lng],DEST],at=f=>line[Math.round(f*(line.length-1))];
+  try{const pts=[[t.lat,t.lng],data.route?at(.5):[(t.lat+DEST[0])/2,(t.lng+DEST[1])/2],DEST];
+    const w=await get(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p=>p[0])}&longitude=${pts.map(p=>p[1])}&current=temperature_2m,weather_code,wind_gusts_10m,visibility`);
+    data.weather=w.map(({current:c},i)=>({place:['At the truck','Midway','Destination'][i],sky:sky(c.weather_code),temp:c.temperature_2m,gusts:c.wind_gusts_10m,bad:c.weather_code>=45&&c.weather_code!==51||c.wind_gusts_10m>=60||c.visibility<1000}))}catch{}
+  if(process.env.TOMTOM_KEY&&data.route)try{
+    const fields='{incidents{geometry{type,coordinates},properties{id,iconCategory,from,to,delay,events{description}}}}',found=new Map();
+    // Check boxes along the route, then keep only incidents within about 1 km of it
+    const n=Math.min(12,Math.ceil(data.route.km/35)+1);
+    await Promise.all(Array.from({length:n},async(_,i)=>{const [y,x]=at(i/(n-1||1));
+      const j=await get(`https://api.tomtom.com/traffic/services/5/incidentDetails?key=${process.env.TOMTOM_KEY}&bbox=${x-.2},${y-.2},${x+.2},${y+.2}&fields=${encodeURIComponent(fields)}&language=en-GB&timeValidityFilter=present`);
+      for(const {geometry:g,properties:p} of j.incidents){const c=g.type==='Point'?[g.coordinates]:g.coordinates;
+        if(c.some(([a,b])=>line.some(q=>Math.abs(q[0]-b)<.01&&Math.abs(q[1]-a)<.01)))found.set(p.id,{kind:KIND[p.iconCategory]||'Other incident',text:p.events?.[0]?.description||'',from:p.from,to:p.to,mins:Math.round((p.delay||0)/60)})}}));
+    data.traffic=[...found.values()]}catch{}
+  cache.set(key,{at:Date.now(),data});return data;
+}
 const sessions=new Map(),fails=new Map();
 const log=(truck,who,what)=>run('INSERT INTO events(truck,who,what) VALUES(?,?,?)',truck,who,what);
 const alert=(truck,type)=>{if(!one("SELECT 1 FROM alerts WHERE truck=? AND type=? AND status='open'",truck,type)){run('INSERT INTO alerts(truck,type) VALUES(?,?)',truck,type);log(truck,'system',type)}};
@@ -53,6 +79,7 @@ async function api(req,res,path){
   }
   if(path==='/api/logout'){sessions.delete(/sid=([a-f0-9]+)/.exec(req.headers.cookie)[1]);return send(200,{ok:true})}
   if(path==='/api/dash'&&me.role==='control'){run('INSERT OR REPLACE INTO dash VALUES(1,?)',typeof b.v==='string'?b.v:null);return send(200,{ok:true})}
+  if(path==='/api/conditions')return send(200,{...await conditions(one("SELECT * FROM trucks WHERE id='TRK-001'")),hasKey:!!process.env.TOMTOM_KEY});
   if(me.role==='driver'){
     const t=one('SELECT * FROM trucks WHERE id=?',me.truck);
     if(path==='/api/clock'){const d=b.on?me.name:null;if(d!==t.driver){run('UPDATE trucks SET driver=? WHERE id=?',d,t.id);log(t.id,me.name,b.on?'clocked in':'clocked out')}}

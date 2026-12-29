@@ -5,6 +5,7 @@
 <form id="login"><input id="name" placeholder="Name" required><input id="pw" type="password" placeholder="Password" required><button>Sign in</button><p>No account? Type a new name and password, then <button type="button" id="create">Create account</button></p></form>
 <div id="driver" hidden><p id="info"></p><button id="in">Sign in for shift (clock in)</button><button id="out">Sign out of shift (clock out)</button><button id="share">Start GPS and camera</button><button id="panic" class="red">PANIC</button><video id="vid" autoplay muted playsinline></video></div>
 <div id="control" hidden><div id="pending"></div><p><a href="/dashboard">Open the full dashboard (all features)</a></p><div id="alerts"></div><div id="map"></div><div id="trucks"></div><h2>Events</h2><div id="events"></div></div>
+<div id="roadbox" hidden><h2>Route, weather and traffic</h2><div id="road">Loading…</div></div>
 <script>
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 async function api(p,b){const r=await fetch('/api/'+p,b&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
@@ -22,6 +23,16 @@ async function refresh(){
   $('trucks').innerHTML=s.trucks.map(t=>`<h2>${esc(t.id)} ${esc(t.plate)}</h2><p>${esc(t.brand)}, ${esc(t.company)}. Driver: ${esc(t.driver||'not signed in')}. ${esc(t.goods)}, ${esc(t.origin)} to ${esc(t.destination)}.</p><p>Location: ${Number(t.lat).toFixed(5)}, ${Number(t.lng).toFixed(5)} <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${Number(t.lat)},${Number(t.lng)}">Open in Google Maps</a></p>${t.photo?`<img alt="Latest cab photo" src="${esc(t.photo)}">`:''}`).join('');
   $('events').innerHTML=s.events.map(e=>`<div>${esc(e.at)} UTC, ${esc(e.truck)}, ${esc(e.who)}: ${esc(e.what)}</div>`).join('');
 }
+let line;
+async function road(){
+  if($('login').hidden===false)return;$('roadbox').hidden=false;
+  const c=await api('conditions');
+  if(c.route&&map){line?.remove();line=L.polyline(c.route.line,{weight:5}).addTo(map)}
+  $('road').innerHTML=(c.route?`<p>Road route to destination: ${c.route.km} km, about ${c.route.mins} minutes for a car.</p>`:'<p>Route not available.</p>')+
+    (c.weather?c.weather.map(w=>`<div><b>${w.place}:</b> ${w.sky}, ${w.temp} °C, gusts ${w.gusts} km/h. ${w.bad?'⚠ Take care':'✅ Good conditions'}</div>`).join(''):'<p>Weather not available.</p>')+
+    '<p><b>Traffic on the route</b></p>'+(!c.hasKey?'<p>Not connected. Add a TomTom key.</p>':!c.traffic?'<p>Traffic not available.</p>':c.traffic.length?c.traffic.map(i=>`<div>⚠ <b>${esc(i.kind)}</b>: ${esc(i.text)} ${i.from?'from '+esc(i.from):''} ${i.to?'to '+esc(i.to):''}${i.mins?`, delay ${i.mins} min`:''}</div>`).join(''):'<p>No incidents reported.</p>');
+}
+setInterval(()=>road().catch(say),60000);setInterval(()=>{if($('login').hidden&&$('road').textContent==='Loading…')road().catch(say)},3000);
 $('login').onsubmit=e=>{e.preventDefault();api('login',{name:$('name').value,password:$('pw').value}).then(refresh).catch(say)};
 $('signout').onclick=()=>api('logout',{}).then(()=>location.reload()).catch(say);
 $('create').onclick=()=>api('register',{name:$('name').value,password:$('pw').value}).then(()=>say('Account created. Ask the control room to approve it, then sign in.')).catch(say);
