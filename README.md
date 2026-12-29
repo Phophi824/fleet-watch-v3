@@ -23,3 +23,6 @@ Learning project, not for real emergencies. Sessions reset on restart, no HTTPS 
 
 ## Privacy
 Location and photos are personal information (POPIA). Tell drivers and get proper advice before real use.
+## Live road information
+Route: OSRM (map data © OpenStreetMap contributors). Weather: Open-Meteo.
+Traffic: TomTom (set the TOMTOM_KEY environment variable before npm start).
